@@ -1,0 +1,70 @@
+name: Ausfall-Warnung
+
+# Prüft alle 5 Minuten von außen, ob www.djnxt.de antwortet. Scheitert eine
+# Prüfung zweimal hintereinander (30 Sekunden Pause dazwischen), wird der Lauf
+# rot und GitHub schickt eine Mail. Ein einzelner Aussetzer bleibt grün.
+# GitHub startet geplante Läufe oft ein paar Minuten zu spät, das ist normal.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+    - cron: "37 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.schedule == '37 6 * * 1' && 'lebenszeichen' || 'pruefen' }}
+  cancel-in-progress: false
+
+jobs:
+  pruefen:
+    if: github.event.schedule != '37 6 * * 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: www.djnxt.de prüfen
+        run: |
+          pruefe() {
+            name="$1"; url="$2"; muster="$3"
+            for versuch in 1 2; do
+              code=$(curl -sS -o antwort.txt -w '%{http_code}' --max-time 20 \
+                -H 'Cache-Control: no-cache' -A 'djnxt-ausfall-warnung' "$url" || true)
+              code="${code:-000}"
+              if [ "$code" = "200" ] && { [ -z "$muster" ] || grep -q "$muster" antwort.txt; }; then
+                echo "OK $name: HTTP $code (Versuch $versuch)"
+                return 0
+              fi
+              echo "Fehlversuch $versuch bei $name: HTTP $code"
+              if [ "$versuch" = "1" ]; then sleep 30; fi
+            done
+            echo "::error title=$name nicht erreichbar::$url antwortet zweimal nicht richtig (zuletzt HTTP $code)"
+            return 1
+          }
+
+          fehler=0
+          pruefe "Health" "https://www.djnxt.de/api/health" '"ok":true' || fehler=1
+          pruefe "Startseite" "https://www.djnxt.de/" "" || fehler=1
+          exit "$fehler"
+
+  # In öffentlichen Repos schaltet GitHub geplante Workflows nach 60 Tagen
+  # ohne Aktivität ab. Einmal pro Woche wird geschaut: Ist der letzte Commit
+  # älter als 40 Tage, kommt ein leerer Commit dazu (keine Datei ändert sich).
+  lebenszeichen:
+    if: github.event.schedule == '37 6 * * 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Leeren Commit setzen, falls nötig
+        run: |
+          letzter=$(git log -1 --format=%ct)
+          alter=$(( ( $(date +%s) - letzter ) / 86400 ))
+          echo "Letzter Commit vor $alter Tagen"
+          if [ "$alter" -ge 40 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "Lebenszeichen, damit die Ausfall-Warnung aktiv bleibt"
+            git push
+          fi
