@@ -1,12 +1,12 @@
 name: Hetzner-Verfügbarkeit
 
-# Schaut jeden Morgen, ob die günstigen Hetzner-Server (CX33, CX43, CX53)
+# Schaut fünfmal am Tag (6:30, 10:30, 14:30, 18:30 und 22:30 Uhr), ob die günstigen Hetzner-Server (CX33, CX43, CX53)
 # wieder bestellbar sind. Ist einer frei, entsteht ein Issue mit dem Label
 # „verfuegbar“, und GitHub schickt eine Mail. Solange das Issue offen ist,
 # kommt kein zweites. Ohne Secret HCLOUD_TOKEN (nur Lesen) passiert nichts.
 on:
   schedule:
-    - cron: "30 5 * * *"
+    - cron: "30 5,9,13,17,21 * * *"
   workflow_dispatch:
 
 permissions:
