@@ -29,7 +29,7 @@ jobs:
           fi
           api() { curl -sS --fail --max-time 20 -H "Authorization: Bearer $HCLOUD_TOKEN" "https://api.hetzner.cloud/v1/$1"; }
           api "server_types?per_page=50" > typen.json
-          api "datacenters?per_page=50" > rz.json
+          echo "Aufbau CX43:"; jq -c '.server_types[] | select(.name=="cx43") | {locations}' typen.json
 
           frei=$(jq -r --slurpfile t typen.json '
             ($t[0].server_types | map({key: (.id|tostring), value: .name}) | from_entries) as $name
