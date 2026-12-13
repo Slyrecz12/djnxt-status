@@ -28,19 +28,20 @@ jobs:
             exit 0
           fi
           api() { curl -sS --fail --max-time 20 -H "Authorization: Bearer $HCLOUD_TOKEN" "https://api.hetzner.cloud/v1/$1"; }
+          # Seit Oktober 2026 steht die Verfügbarkeit direkt am Server-Typ
+          # (server_types[].locations[].available), /datacenters gibt 410.
           api "server_types?per_page=50" > typen.json
-          echo "Aufbau CX43:"; jq -c '.server_types[] | select(.name=="cx43") | {locations}' typen.json
-
-          frei=$(jq -r --slurpfile t typen.json '
-            ($t[0].server_types | map({key: (.id|tostring), value: .name}) | from_entries) as $name
-            | .datacenters[]
-            | .location.city as $stadt
-            | ( (.server_types.available[] | {n: $name[tostring], art: "neuer Server"}),
-                (if .location.name == "hel1"
-                 then (.server_types.available_for_migration[] | {n: $name[tostring], art: "Hochstufen djnxt-coolify"})
-                 else empty end) )
-            | select(.n == "cx33" or .n == "cx43" or .n == "cx53")
-            | "\(.n | ascii_upcase) in \($stadt) (\(.art))"' rz.json | sort -u)
+          frei=$(jq -r '
+            .server_types[]
+            | select(.name == "cx33" or .name == "cx43" or .name == "cx53")
+            | .name as $n
+            | .locations[]
+            | select(.available == true)
+            | "\($n | ascii_upcase) in \(
+                if .name == "hel1" then "Helsinki (auch Hochstufen von djnxt-coolify)"
+                elif .name == "nbg1" then "Nürnberg"
+                elif .name == "fsn1" then "Falkenstein"
+                else .name end)"' typen.json | sort -u)
 
           if [ -z "$frei" ]; then
             echo "Nichts frei."
