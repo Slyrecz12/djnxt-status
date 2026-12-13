@@ -1,0 +1,68 @@
+name: Hetzner-Verfügbarkeit
+
+# Schaut jeden Morgen, ob die günstigen Hetzner-Server (CX33, CX43, CX53)
+# wieder bestellbar sind. Ist einer frei, entsteht ein Issue mit dem Label
+# „verfuegbar“, und GitHub schickt eine Mail. Solange das Issue offen ist,
+# kommt kein zweites. Ohne Secret HCLOUD_TOKEN (nur Lesen) passiert nichts.
+on:
+  schedule:
+    - cron: "30 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  pruefen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verfügbarkeit abfragen
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$HCLOUD_TOKEN" ]; then
+            echo "::notice::Kein HCLOUD_TOKEN hinterlegt, nichts geprüft."
+            exit 0
+          fi
+          api() { curl -sS --fail --max-time 20 -H "Authorization: Bearer $HCLOUD_TOKEN" "https://api.hetzner.cloud/v1/$1"; }
+          api "server_types?per_page=50" > typen.json
+          api "datacenters?per_page=50" > rz.json
+
+          frei=$(jq -r --slurpfile t typen.json '
+            ($t[0].server_types | map({key: (.id|tostring), value: .name}) | from_entries) as $name
+            | .datacenters[]
+            | .location.city as $stadt
+            | ( (.server_types.available[] | {n: $name[tostring], art: "neuer Server"}),
+                (if .location.name == "hel1"
+                 then (.server_types.available_for_migration[] | {n: $name[tostring], art: "Hochstufen djnxt-coolify"})
+                 else empty end) )
+            | select(.n == "cx33" or .n == "cx43" or .n == "cx53")
+            | "\(.n | ascii_upcase) in \($stadt) (\(.art))"' rz.json | sort -u)
+
+          if [ -z "$frei" ]; then
+            echo "Nichts frei."
+            exit 0
+          fi
+          echo "Frei:"
+          echo "$frei"
+
+          offen=$(gh issue list --state open --label verfuegbar --json number -q 'length' 2>/dev/null || echo 0)
+          if [ "$offen" != "0" ]; then
+            echo "Es gibt schon ein offenes Issue, kein neues."
+            exit 0
+          fi
+          gh label create verfuegbar --color 2EA043 --description "Hetzner-Server wieder bestellbar" --force > /dev/null
+          titel="Hetzner: $(echo "$frei" | head -1) wieder frei"
+          {
+            echo "Gerade bestellbar:"
+            echo
+            echo "$frei" | sed 's/^/- /'
+            echo
+            echo "Geprüft am $(TZ=Europe/Berlin date '+%d.%m.%Y um %H:%M Uhr')."
+            echo "Schnell sein lohnt sich, die günstigen Server sind oft nach kurzer Zeit wieder weg."
+            echo "Danach dieses Issue schließen, dann kommt beim nächsten freien Server wieder eins."
+          } > text.md
+          gh issue create --title "$titel" --label verfuegbar --body-file text.md
